@@ -1,0 +1,50 @@
+{
+  "database_name": "Jojo Medical Records Database",
+  "patients": [
+    {
+      "PatientID": "P001",
+      "Name": "Arun Kumar",
+      "Age": 32,
+      "Gender": "Male",
+      "BloodGroup": "B+",
+      "Contact": "9876543210",
+      "Diagnosis": "Viral Fever"
+    },
+    {
+      "PatientID": "P002",
+      "Name": "Priya S",
+      "Age": 28,
+      "Gender": "Female",
+      "BloodGroup": "O+",
+      "Contact": "9876543211",
+      "Diagnosis": "Migraine"
+    },
+    {
+      "PatientID": "P003",
+      "Name": "Ravi K",
+      "Age": 45,
+      "Gender": "Male",
+      "BloodGroup": "A+",
+      "Contact": "9876543212",
+      "Diagnosis": "Hypertension"
+    },
+    {
+      "PatientID": "P004",
+      "Name": "Divya R",
+      "Age": 37,
+      "Gender": "Female",
+      "BloodGroup": "AB+",
+      "Contact": "9876543213",
+      "Diagnosis": "Diabetes Type 2"
+    },
+    {
+      "PatientID": "P005",
+      "Name": "Karthik M",
+      "Age": 52,
+      "Gender": "Male",
+      "BloodGroup": "O-",
+      "Contact": "9876543214",
+      "Diagnosis": "Chest Pain"
+    }
+  ]
+}

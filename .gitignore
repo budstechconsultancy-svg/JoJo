@@ -1,0 +1,7 @@
+.env
+__pycache__/
+jojo_cache/
+*.mp3
+*.pyc
+.system_generated/
+run_output.log
