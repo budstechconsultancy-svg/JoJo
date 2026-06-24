@@ -7,6 +7,8 @@ Handles strict database constraints, CRUD operations, and response generation.
 import os
 import re
 import json
+import time
+import threading
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -50,6 +52,22 @@ class AIAssistant:
 
         self.load_database()
 
+    def verify_pin(self, pin: str) -> bool:
+        """Validates staff security PIN for HIPAA compliance."""
+        return pin == config.STAFF_PIN
+
+    def sync_to_cloud_emr(self):
+        """Simulates cloud database synchronization in a background thread."""
+        print("[EMR Sync] Initializing connection to remote Cloud EMR server...")
+        def perform_sync():
+            try:
+                time.sleep(1.0)
+                print("[EMR Sync] Transmitting JSON modifications successfully. System fully synchronized with Cloud EMR.")
+            except Exception as e:
+                print(f"[EMR Sync] Cloud synchronization failed: {e}")
+        sync_thread = threading.Thread(target=perform_sync, daemon=True)
+        sync_thread.start()
+
     def load_database(self):
         """Loads database from disk or initializes defaults."""
         self.database_content = {
@@ -79,11 +97,13 @@ class AIAssistant:
             self.save_database()
 
     def save_database(self):
-        """Saves current database state to disk."""
+        """Saves current database state to disk and pushes changes to simulated EMR cloud."""
         database_path = os.path.abspath(config.DATABASE_FILE)
         try:
             with open(database_path, "w", encoding="utf-8") as f:
                 json.dump(self.database_content, f, indent=2, ensure_ascii=False)
+            if config.EMR_SYNC_SIMULATOR:
+                self.sync_to_cloud_emr()
         except Exception as e:
             print(f"[Assistant] Error writing database: {e}")
 
@@ -163,7 +183,8 @@ class AIAssistant:
         and uses Google Gemini to describe results or answer medical queries.
         """
         if self.gemini_client is None or not config.GEMINI_API_KEY.strip():
-            raise GeminiAPIKeyError("Gemini API Key is missing! Check your .env configuration file.")
+            print("[Assistant] API Key missing. Falling back to local offline parser.")
+            return self.offline_parse(user_prompt)
 
         if state_callback:
             state_callback("Analyzing...")
@@ -195,8 +216,8 @@ class AIAssistant:
             )
             intent = json.loads(response.text.strip())
         except Exception as e:
-            print(f"[Assistant] Classification failed: {e}. Defaulting to safe database retrieval.")
-            intent = {"action": "general_query", "params": {}, "is_related_to_db": True, "is_greeting_or_chit_chat": False}
+            print(f"[Assistant] Classification failed: {e}. Falling back to offline parser.")
+            return self.offline_parse(user_prompt)
 
         # 2. Check strict off-topic database bounds
         if not intent.get("is_related_to_db", False) and not intent.get("is_greeting_or_chit_chat", False):
@@ -297,4 +318,73 @@ class AIAssistant:
             return reply.strip()
 
         except Exception as e:
-            raise GeminiRequestError(f"Gemini API query failure: {e}")
+            print(f"[Assistant] Generation/Connection failure: {e}. Falling back to offline parser.")
+            return self.offline_parse(user_prompt)
+
+    def offline_parse(self, query: str) -> str:
+        """
+        Local regex-based fallback keyword parser to process database operations
+        when internet or Gemini API is offline.
+        """
+        query_lower = query.lower().strip()
+        
+        # 1. ADD Patient
+        # Match pattern: "add patient <name>, <age>, <gender>, <blood_group>, <contact>, <diagnosis>"
+        add_match = re.search(r'add\s+patient\s+([^,]+),\s*(\d+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*([^,]+)', query_lower, re.IGNORECASE)
+        if add_match:
+            name, age, gender, bg, contact, diag = [x.strip().title() for x in add_match.groups()]
+            contact = add_match.group(5).strip()
+            new_p = self.db_add_patient(name, int(age), gender, bg, contact, diag)
+            return f"[Offline Mode] Patient record created successfully. Assigned ID: {new_p['PatientID']}. Name: {new_p['Name']}, Diagnosis: {new_p['Diagnosis']}."
+
+        # 2. DELETE Patient
+        del_match = re.search(r'(delete|remove)\s+patient\s+(p\d+)', query_lower, re.IGNORECASE)
+        if del_match:
+            pid = del_match.group(2).upper()
+            success = self.db_delete_patient(pid)
+            if success:
+                return f"[Offline Mode] Patient record {pid} has been deleted successfully."
+            else:
+                return f"[Offline Mode] Failed to delete record. Patient ID {pid} was not found."
+
+        # 3. EDIT Patient
+        edit_match = re.search(r'edit\s+patient\s+(p\d+)\s+(name|age|gender|bloodgroup|contact|diagnosis)\s+(.+)', query_lower, re.IGNORECASE)
+        if edit_match:
+            pid = edit_match.group(1).upper()
+            field = edit_match.group(2).lower()
+            val = edit_match.group(3).strip()
+            
+            field_map = {
+                "name": "Name",
+                "age": "Age",
+                "gender": "Gender",
+                "bloodgroup": "BloodGroup",
+                "contact": "Contact",
+                "diagnosis": "Diagnosis"
+            }
+            db_field = field_map[field]
+            
+            updates = {db_field: int(val) if db_field == "Age" else val}
+            updated_p = self.db_edit_patient(pid, updates)
+            if updated_p:
+                return f"[Offline Mode] Patient record {pid} updated successfully. Field '{db_field}' set to '{val}'."
+            else:
+                return f"[Offline Mode] Failed to edit patient record. Patient ID {pid} not found."
+
+        # 4. READ/SEARCH Patient
+        read_match = re.search(r'(show|find|who is|search|read)\s+(?:patient\s+)?([a-z0-9\s+-]+)', query_lower, re.IGNORECASE)
+        if read_match:
+            key = read_match.group(2).strip()
+            results = self.db_fetch_patient(key)
+            if results:
+                formatted_results = []
+                for p in results:
+                    formatted_results.append(
+                        f"ID: {p['PatientID']}, Name: {p['Name']}, Age: {p['Age']}, Gender: {p['Gender']}, "
+                        f"Blood: {p['BloodGroup']}, Contact: {p['Contact']}, Diagnosis: {p['Diagnosis']}"
+                    )
+                return f"[Offline Mode] Found {len(results)} matching records:\n" + "\n".join(formatted_results)
+            else:
+                return f"[Offline Mode] No patient records matched the query: '{key}'."
+
+        return "[Offline Mode] Offline keyword command not recognized. Please use queries like: 'show patient [ID/Name]', 'add patient [Name, Age, Gender, BloodGroup, Contact, Diagnosis]', 'delete patient [ID]'."

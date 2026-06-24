@@ -92,3 +92,11 @@ CAMERA_DEVICE_INDEX = 0    # Default integrated web camera or Pi Camera
 CAMERA_FRAME_WIDTH = 320   # Lower res for faster processing in background thread
 CAMERA_FRAME_HEIGHT = 240
 EMOTION_ANALYSIS_INTERVAL = 0.5 # Analyze facial emotions every 500ms
+
+# =====================================================================
+# Security & Access Control Gaps Settings
+# =====================================================================
+STAFF_PIN = "1234"              # Security Passcode for HIPAA compliance
+EMR_SYNC_SIMULATOR = True       # Simulate cloud synchronization
+PAIN_SCALE_THRESHOLD = 6        # Alert trigger threshold (1-10 Wong-Baker scale)
+VAD_BARGE_IN_THRESHOLD = 1500   # Volume amplitude above ambient triggering barge-in interrupt

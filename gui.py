@@ -47,6 +47,9 @@ class JojoGUI:
         self.sub_state_msg = "Initializing..."
         self.detected_emotion = "Neutral"
         
+        # Lock screen configuration (HIPAA Compliance)
+        self.is_locked = not getattr(config, "TESTING", False)
+        
         # Animation parameters
         self.anim_step = 0
         self.is_blinking = False
@@ -69,15 +72,9 @@ class JojoGUI:
 
         # Start background threads and animations if not in testing mode
         if not getattr(config, "TESTING", False):
-            # Start background camera thread
-            self.camera.start_recording()
-
-            # Start UI animations
-            self.update_animations()
-            self.schedule_next_blink()
-
-            # Start continuous listener
-            self.root.after(800, self.start_voice_assistant)
+            # Set eyes locked closed and present lock keypad overlay
+            self.is_blinking = True
+            self.show_pin_screen()
 
     def create_widgets(self):
         """Builds a compact 480x320 layout with Anime Eyes and status updates."""
@@ -120,15 +117,27 @@ class JojoGUI:
         self.info_card = tk.Frame(self.root, bg=config.BG_CARD, bd=0, relief=tk.FLAT)
         self.info_card.pack(fill=tk.BOTH, expand=True, padx=10, pady=(2, 6))
         
-        # Emotion Badge Label (dynamic patient feedback)
+        # Telemetry container for patient feedback (emotion & pain rating)
+        self.telemetry_frame = tk.Frame(self.info_card, bg=config.BG_CARD)
+        self.telemetry_frame.pack(fill=tk.X, padx=12, pady=(4, 0))
+
         self.emotion_lbl = tk.Label(
-            self.info_card,
+            self.telemetry_frame,
             text="EMOTION: NEUTRAL",
             font=("Helvetica", 8, "bold"),
             fg=config.COLOR_STANDBY,
             bg=config.BG_CARD
         )
-        self.emotion_lbl.pack(anchor=tk.W, padx=12, pady=(4, 0))
+        self.emotion_lbl.pack(side=tk.LEFT)
+
+        self.pain_lbl = tk.Label(
+            self.telemetry_frame,
+            text="PAIN: 1/10 (Mild/Normal)",
+            font=("Helvetica", 8, "bold"),
+            fg=config.COLOR_STANDBY,
+            bg=config.BG_CARD
+        )
+        self.pain_lbl.pack(side=tk.RIGHT)
         
         self.response_text = tk.Text(
             self.info_card, 
@@ -192,6 +201,22 @@ class JojoGUI:
         self.emotion_lbl.config(
             text=f"PATIENT EMOTION: {self.detected_emotion.upper()}",
             fg=self._get_emotion_color(self.detected_emotion)
+        )
+        
+        # Pull clinical pain score (Wong-Baker 1-10 Scale)
+        pain_score = getattr(self.camera, "current_pain_score", 1)
+        pain_desc = "Mild/Normal"
+        pain_color = config.COLOR_STANDBY
+        if pain_score >= config.PAIN_SCALE_THRESHOLD:
+            pain_color = config.COLOR_ERROR
+            pain_desc = "SEVERE ALERT"
+        elif pain_score >= 4:
+            pain_color = config.COLOR_THINKING
+            pain_desc = "Moderate"
+            
+        self.pain_lbl.config(
+            text=f"PAIN: {pain_score}/10 ({pain_desc})",
+            fg=pain_color
         )
 
         # Base centers
@@ -586,3 +611,102 @@ class JojoGUI:
             f"💡 Quick Tips:\n{tips}"
         )
         self.write_response_text(error_message)
+
+    def show_pin_screen(self):
+        """Displays secure passcode overlay (HIPAA Lock Screen)."""
+        self.pin_frame = tk.Frame(self.root, bg=config.BG_DARK)
+        self.pin_frame.place(x=0, y=0, width=480, height=320)
+        
+        lbl_title = tk.Label(
+            self.pin_frame,
+            text="SECURE ACCESS LOCK",
+            font=("Helvetica", 11, "bold"),
+            fg=config.FG_WHITE,
+            bg=config.BG_DARK
+        )
+        lbl_title.pack(pady=(12, 2))
+        
+        lbl_sub = tk.Label(
+            self.pin_frame,
+            text="Enter Staff PIN to access patient database",
+            font=("Helvetica", 8),
+            fg=config.FG_SILVER,
+            bg=config.BG_DARK
+        )
+        lbl_sub.pack(pady=(0, 6))
+        
+        self.pin_var = tk.StringVar()
+        self.pin_entry = tk.Entry(
+            self.pin_frame,
+            textvariable=self.pin_var,
+            font=("Helvetica", 14, "bold"),
+            show="*",
+            justify="center",
+            bg=config.BG_CARD,
+            fg=config.COLOR_STANDBY,
+            insertbackground=config.FG_WHITE,
+            bd=0,
+            width=8
+        )
+        self.pin_entry.pack(pady=6)
+        
+        keypad_grid = tk.Frame(self.pin_frame, bg=config.BG_DARK)
+        keypad_grid.pack()
+        
+        buttons = [
+            '1', '2', '3',
+            '4', '5', '6',
+            '7', '8', '9',
+            'Clear', '0', 'Unlock'
+        ]
+        
+        for index, btn_text in enumerate(buttons):
+            row = index // 3
+            col = index % 3
+            
+            action = lambda val=btn_text: self.press_keypad(val)
+            
+            btn_bg = config.BG_CARD
+            btn_fg = config.FG_WHITE
+            if btn_text == "Unlock":
+                btn_bg = "#2e7d32"
+            elif btn_text == "Clear":
+                btn_bg = "#d32f2f"
+                
+            btn = tk.Button(
+                keypad_grid,
+                text=btn_text,
+                font=("Helvetica", 9, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=config.BG_DARK,
+                activeforeground=config.FG_WHITE,
+                bd=0,
+                width=8,
+                height=1,
+                command=action
+            )
+            btn.grid(row=row, column=col, padx=4, pady=3)
+
+    def press_keypad(self, key):
+        """Processes key entry triggers on the secure PIN keypad."""
+        if key == "Clear":
+            self.pin_var.set("")
+        elif key == "Unlock":
+            entered_pin = self.pin_var.get()
+            if self.ai.verify_pin(entered_pin):
+                # Clean up lock screen and trigger system activation
+                self.pin_frame.destroy()
+                self.is_locked = False
+                self.is_blinking = False
+                
+                self.camera.start_recording()
+                self.update_animations()
+                self.schedule_next_blink()
+                self.root.after(800, self.start_voice_assistant)
+            else:
+                self.pin_var.set("")
+                messagebox.showerror("Access Denied", "Incorrect PIN code. HIPAA database access denied.")
+        else:
+            if len(self.pin_var.get()) < 4:
+                self.pin_var.set(self.pin_var.get() + key)

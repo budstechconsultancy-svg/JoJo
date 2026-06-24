@@ -237,13 +237,65 @@ class AudioHandler:
                 pygame.mixer.music.load(audio_path)
                 pygame.mixer.music.play()
                 
+                # Setup VAD barge-in audio stream
+                p_in = None
+                stream_in = None
+                if getattr(config, "VAD_BARGE_IN_THRESHOLD", 0) > 0 and not getattr(config, "TESTING", False):
+                    try:
+                        import pyaudio
+                        p_in = pyaudio.PyAudio()
+                        stream_in = p_in.open(
+                            format=pyaudio.paInt16,
+                            channels=1,
+                            rate=16000,
+                            input=True,
+                            frames_per_buffer=512
+                        )
+                    except Exception as err:
+                        print(f"Warning: VAD barge-in stream setup failed: {err}")
+                        stream_in = None
+
+                import struct
+                import math
+
                 # Block the worker thread until audio concludes
                 while pygame.mixer.music.get_busy():
                     if self.interrupt_active:
                         pygame.mixer.music.stop()
                         break
+                    
+                    # Read mic input to check for barge-in threshold
+                    if stream_in is not None:
+                        try:
+                            # Read small chunk in non-blocking/overflow-safe mode
+                            data = stream_in.read(512, exception_on_overflow=False)
+                            count = len(data) // 2
+                            if count > 0:
+                                shorts = struct.unpack(f"{count}h", data)
+                                sum_squares = sum(s * s for s in shorts)
+                                rms = math.sqrt(sum_squares / count)
+                                if rms > config.VAD_BARGE_IN_THRESHOLD:
+                                    print(f"VAD Barge-in triggered (RMS={rms:.1f} > threshold={config.VAD_BARGE_IN_THRESHOLD})")
+                                    self.stop_speak()
+                                    break
+                        except Exception:
+                            pass
+                    
                     time.sleep(0.05)
                     
+                # Clean up input stream if opened
+                if stream_in is not None:
+                    try:
+                        stream_in.stop_stream()
+                        stream_in.close()
+                    except Exception:
+                        pass
+                if p_in is not None:
+                    try:
+                        p_in.terminate()
+                    except Exception:
+                        pass
+
                 if hasattr(pygame.mixer.music, 'unload'):
                     try:
                         pygame.mixer.music.unload()
